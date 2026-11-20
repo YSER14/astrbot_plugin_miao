@@ -1,3 +1,16 @@
+# 角色立绘补充图（character-art）
+
+`character-art/<角色名>/` 是本插件为喵喵本体没有图的角色补的卡片立绘，落点与
+miao-plugin 自带的 `resources/character-img/<角色名>/` 相同（`CharImg.getCardImg`
+直接从运行目录读），由 `miao/prepare.py` 的 `copy_character_art()` 在每次重建运行
+目录时搬回 runtime。
+
+- 来源：米哈游《原神》官方角色立绘，经 bilibili 原神 wiki 公开图库取用，例如
+  `https://wiki.biligame.com/ys/Special:FilePath/丝柯克抽卡立绘.png`（2026-11-19 取）。
+  透明立绘按角色配色合成一张背景并转成 webp，只为适配卡片尺寸；批量补图脚本是
+  仓库根目录的 `scripts/fetch_character_art.py`。
+- 版权归米哈游所有；本仓库不为其重新授权，与原版 miao-plugin 的图片资源同等对待。
+
 # 预设面板数据（worker/presets）
 
 `worker/presets/<game>/<uid>.json` 是「理论极限/核爆/辅助/平民/毕业/试用」预设玩家数据，
@@ -8,6 +21,12 @@ https://gitee.com/liangshi233/liangshi-calc （固定提交 `0e10d4f56b991e194d3
 按 MIT 要求保留原作者版权与许可声明，见 liangshi-calc 仓库 LICENSE。
 
 # Reviewed upstream add-ons
+
+- Yunzai-genshin: https://github.com/TimeRainStarSky/Yunzai-genshin at
+  `0290a17cd42c52671e3130fe4a0a5aa38a64faa4`. `miao/prepare_yunzai.py` reads a
+  separate source archive and installs the selected, unmodified templates and
+  assets into the private runtime. The checkout has no verified license notice.
+  The plugin package contains the adapter and does not include those assets.
 
 `prepare_addons.py` installs the following pinned source trees with their original
 LICENSE and README files. Compatibility patches are recorded by that preparer;
