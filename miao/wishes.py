@@ -178,6 +178,16 @@ def parse_archive(document: dict) -> list[dict]:
     return result
 
 
+def same_genshin_pull(saved: dict, incoming: dict) -> bool:
+    """One exact ID may have optional localization/API fields in one archive only."""
+    if any(saved[field] != incoming[field] for field in ("time", "item_id", "uigf_gacha_type")):
+        return False
+    return all(
+        not saved.get(field) or not incoming.get(field) or saved[field] == incoming[field]
+        for field in ("rank_type", "count", "name", "item_type")
+    )
+
+
 class Wishes:
     """Keep complete history per trusted sender, game, UID and exact record ID."""
 
@@ -197,7 +207,21 @@ class Wishes:
                     id TEXT NOT NULL, pool TEXT NOT NULL, raw TEXT NOT NULL,
                     PRIMARY KEY(actor,game,uid,id)
                 );
+                CREATE TABLE IF NOT EXISTS wish_view_preferences (
+                    actor TEXT PRIMARY KEY, full INTEGER NOT NULL
+                );
             """)
+
+    def set_report_full(self, actor: str, full: bool) -> None:
+        """Save the display window without changing any wish records."""
+        with sqlite3.connect(self.path) as db:
+            db.execute("INSERT OR REPLACE INTO wish_view_preferences VALUES(?,?)", (actor, int(full)))
+
+    def report_full(self, actor: str) -> bool:
+        """Default to one year until the sender opts into displaying all saved records."""
+        with sqlite3.connect(self.path) as db:
+            row = db.execute("SELECT full FROM wish_view_preferences WHERE actor=?", (actor,)).fetchone()
+        return bool(row and row[0])
 
     def import_archive(self, actor: str, document: dict) -> dict:
         """Import all supported accounts atomically, rejecting conflicting records."""
@@ -230,7 +254,9 @@ class Wishes:
                         (*scope, record["id"]),
                     ).fetchone()
                     if existing:
-                        if existing[0] != raw:
+                        if existing[0] != raw and not (
+                            group["game"] == "gs" and same_genshin_pull(json.loads(existing[0]), record)
+                        ):
                             raise ValueError(
                                 "Duplicate ID conflicts with existing record; history was not changed"
                             )
@@ -260,7 +286,7 @@ class Wishes:
             "info": {
                 "export_timestamp": int(time.time()),
                 "export_app": "AstrBot Miao",
-                "export_app_version": "0.1.0-dev1",
+                "export_app_version": "0.2.0-dev1",
                 "version": "v4.2",
             }
         }

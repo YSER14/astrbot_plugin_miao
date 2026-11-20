@@ -262,18 +262,18 @@ class Logins:
                             item["state"] == "verification_required" for item in devices
                         ):
                             lines.append(
-                                "原神设备已登记，但米游社还要求本人完成安全验证（1034）；登录和绑定已保存。"
+                                "游戏设备已登记，但部分查询仍要求安全验证；登录和绑定已保存，查询时会尝试自动处理。"
                             )
                         elif any(
                             item["state"] in {"failed", "login_changed"}
                             for item in devices
                         ):
                             lines.append(
-                                "登录和绑定已保存，原神设备初始化尚未完成；面板暂可能受限。"
+                                "登录和绑定已保存，部分游戏设备初始化尚未完成；查询暂可能受限。"
                             )
                         elif devices:
                             lines.append(
-                                "原神设备上下文已保存，可发送 #更新面板。"
+                                "游戏设备上下文已保存，可查询便笺或发送 #更新面板。"
                             )
                         await notify("\n".join(lines))
                         return

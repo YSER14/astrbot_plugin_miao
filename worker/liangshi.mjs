@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import YAML from 'yaml';
 import { scope } from './main.mjs';
 import { teamData } from './liangshi-fs.mjs';
+import { applyLiangshiEquipment } from './liangshi-equip.mjs';
 
 const root = process.cwd();
 const vendor = path.join(root, 'plugins/liangshi-calc');
@@ -51,7 +52,7 @@ export const Format = {
   number: (value, fix = 3) => (value * 1).toFixed(fix),
 };
 
-export function installLiangshi(models) {
+export async function installLiangshi(models) {
   if (installed) return;
   installed = true;
   globalThis.miaoTeamData = teamData;
@@ -87,6 +88,8 @@ export function installLiangshi(models) {
       finally { context.liangshiFallback = false; }
     }
   };
+  try { await applyLiangshiEquipment(models); }
+  catch (error) { (globalThis.logger || console).warn('Liangshi equipment overlay unavailable: ' + (error && error.message)); }
 }
 
 export async function liangshiApps() {

@@ -1,0 +1,79 @@
+{{extend elemLayout}}
+
+{{block 'css'}}
+<link rel="stylesheet" type="text/css" href="{{_res_path}}/common/tpl.css"/>
+<link rel="stylesheet" type="text/css" href="{{_res_path}}/character/profile-detail.css"/>
+<style>
+/* 这张卡只画一把武器：外框、卡片块、武器条目全部沿用上游样式，这里只把
+   「三列圣遗物网格里的 185px 武器格」拉成一整行，并让立绘在 600px 内居中
+   （上游那块 1400px 宽、靠 -545px 偏移是给横版角色立绘用的，竖版武器用不上）。 */
+.weapon-card .basic { position: relative; margin: 0 0 12px; height: 430px; overflow: hidden; }
+.weapon-card .basic:after { display: none; }
+.weapon-card .main-pic { width: 600px; margin: 0; height: 430px; }
+.weapon-card .detail { position: absolute; top: 14px; right: 14px; width: 300px; }
+.weapon-card .char-name { font-size: 30px; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.weapon-card .char-lv { margin-bottom: 0; font-size: 15px; }
+/* .artis 在上游是三列 185px 网格；这里只有一把武器，改成整行，并且不要让 100% 宽度
+   叠上两边 margin 把卡片撑出 600px。 */
+.weapon-card .artis { display: block; width: auto; margin: 5px 10px; }
+.weapon-card .artis .item.weapon { width: auto; margin: 5px 0; }
+/* 上游那颗 100px 武器图标是挂在三列格子右上角外的（right/top 各 -10px），
+   整行铺开后就会顶出卡片右边被裁掉，这里收回卡内。 */
+.weapon-card .artis .item.weapon .img { right: 12px; top: 6px; }
+.weapon-card .affix-text { padding: 9px 14px 10px; font-size: 13px; line-height: 1.75; color: #ddd; background: rgba(0, 0, 0, 0.5); white-space: pre-line; }
+.weapon-card .materials { display: flex; gap: 10px; padding: 10px 14px 12px; background: rgba(0, 0, 0, 0.5); flex-wrap: wrap; }
+.weapon-card .materials .item-card { width: 74px; }
+.weapon-card .materials .name { font-size: 11px; color: #fff; text-align: center; text-shadow: 0 0 2px #000; white-space: nowrap; }
+</style>
+{{/block}}
+
+{{block 'main'}}
+<div class="weapon-card">
+  <div class="basic">
+    <div class="main-pic" style="background-image:url({{_res_path}}{{images.gacha}})"></div>
+    <div class="detail">
+      <div class="char-name">{{name}}</div>
+      <div class="char-lv">{{subtitle}}</div>
+    </div>
+  </div>
+
+  <div class="artis">
+    <div class="artis-weapon">
+      <div class="item weapon">
+        <div class="img" style="background-image:url({{_res_path}}{{images.icon}})"></div>
+        <div class="head">
+          <strong>{{name}}</strong>
+          <span class="info">{{affix_title}}</span>
+          <div class="weapon-attr">
+            {{each stats row}}<div><span>{{row.label}}</span> {{row.value}}</div>{{/each}}
+          </div>
+        </div>
+        <div class="weapon-desc-cont">
+          <div class="weapon-desc">{{lore}}</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  {{each affixes row}}
+  <div class="cont">
+    <div class="cont-title">{{row.label}}</div>
+    <div class="affix-text">{{row.text}}</div>
+  </div>
+  {{/each}}
+
+  {{if materials.length}}
+  <div class="cont">
+    <div class="cont-title">突破材料</div>
+    <div class="materials">
+      {{each materials item}}
+      <div class="item-card">
+        <div class="item-bg"{{if item.icon}} style="background-image:url({{_res_path}}{{item.icon}})"{{/if}}></div>
+        <div class="name">{{item.name}}</div>
+      </div>
+      {{/each}}
+    </div>
+  </div>
+  {{/if}}
+</div>
+{{/block}}

@@ -18,6 +18,13 @@ AVATAR_FIELDS = frozenset(
 )
 
 
+def qq_avatar_url(user_id: str) -> str:
+    """Build the same QQ avatar URL for both group ranking cards."""
+    if not (user_id.isascii() and user_id.isdigit() and 5 <= len(user_id) <= 12):
+        return ""
+    return f"https://q1.qlogo.cn/g?b=qq&nk={user_id}&s=640"
+
+
 class Rankings:
     """Read only public panel fields from member-owned files."""
 

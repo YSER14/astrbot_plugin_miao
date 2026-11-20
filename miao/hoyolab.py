@@ -11,10 +11,16 @@ choose URLs, replace the account owner, or select another account's Cookie.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
+import logging
 from collections.abc import Callable, Mapping
 
 from .accounts import Accounts, game_server
+from .challenge import CHALLENGE_CODES, Challenge, ChallengeRequest
+
+QUERY_BUDGET = 40.0  # Leave room inside the worker's 45-second callback deadline.
+logger = logging.getLogger(__name__)
 
 RECORDS = {
     "gs": {
@@ -28,6 +34,8 @@ RECORDS = {
         "dailyNote": ("dailyNote", "GET"),
         "basicInfo": ("gcg/basicInfo", "GET"),
         "deckList": ("gcg/deckList", "GET"),
+        "avatar_cardList": ("gcg/cardList", "GET"),
+        "action_cardList": ("gcg/cardList", "GET"),
     },
     "sr": {
         "index": ("index", "GET"),
@@ -42,6 +50,9 @@ RECORDS = {
         "rogue": ("rogue", "GET"),
         "rogue_locust": ("rogue_locust", "GET"),
         "rogue_nous": ("rogue_nous", "GET"),
+        "rogue_magic": ("rogue_magic", "GET"),
+        "rogue_tourn": ("rogue_tourn", "GET"),
+        "grid_fight": ("grid_fight", "GET"),
     },
     "zzz": {
         "index": ("index", "GET"),
@@ -49,6 +60,14 @@ RECORDS = {
         "character": ("avatar/basic", "GET"),
         "avatarInfo": ("avatar/info", "GET"),
         "buddy": ("buddy/info", "GET"),
+        "shiyu": ("hadal_info_v2", "GET"),
+        "deadly": ("hadal_mem_detail_v2", "GET"),
+        "holo": ("holo_boss_detail", "GET"),
+        "hollow": ("abyss_abstract", "GET"),
+        "lost_void": ("abysss2_abstract", "GET"),
+        "exploration": ("exploration_detail", "GET"),
+        "tower": ("climbing_tower_detail", "GET"),
+        "zenkov": ("zenkov_abstract_info", "GET"),
     },
 }
 
@@ -61,7 +80,9 @@ ERRORS = {
     10102: "该账号未开放对应战绩或实时便笺。",
     10103: "未找到该游戏角色。",
     10104: "该账号未开放对应战绩或实时便笺。",
-    1034: "米游社要求安全验证，请由账号本人完成验证后重试。",
+    1034: "米游社自动安全验证暂未通过，请稍后重试。",
+    10035: "米游社自动安全验证暂未通过（10035），请稍后重试。",
+    10041: "米游社暂时限制了该账号的访问（10041），请稍后重试；登录凭据仍保留。",
     -5003: "今天已经签到。",
 }
 
@@ -116,6 +137,17 @@ def failure(code: int, message: str) -> dict:
     return {"retcode": code, "message": message}
 
 
+def envelope(result) -> dict:
+    """Normalize one SDK result into the Miao reply shape."""
+    if hasattr(result, "model_dump"):
+        result = result.model_dump(mode="json")
+    elif hasattr(result, "_asdict"):
+        result = result._asdict()
+    if not isinstance(result, (Mapping, list, type(None))):
+        raise ValueError("Unexpected SDK result")
+    return {"retcode": 0, "data": result or {}}
+
+
 def positive_id(value) -> int:
     """Validate numeric character IDs before constructing an upstream payload."""
     if (
@@ -130,11 +162,28 @@ def positive_id(value) -> int:
 def record_payload(game: str, uid: str, operation: str, data: dict) -> dict:
     """Project supplied arguments onto the supported record API contract."""
     payload = {"role_id": int(uid), "server": game_server(game, uid)}
+    if game == "zzz" and operation in {
+        "deadly",
+        "holo",
+        "lost_void",
+        "exploration",
+        "tower",
+        "zenkov",
+    }:
+        payload = {
+            "uid": int(uid),
+            "region": game_server(game, uid),
+        }  # These official endpoints use the newer identity contract.
+        if operation in {"tower", "zenkov"}:
+            payload["lang"] = "zh-cn"
     if operation in {
         "spiralAbyss",
         "challenge_story",
         "challenge_boss",
         "challenge_peak",
+        "shiyu",
+        "deadly",
+        "holo",
     }:
         schedule = int(
             data.get("schedule_type", 3 if operation == "challenge_peak" else 1)
@@ -142,6 +191,20 @@ def record_payload(game: str, uid: str, operation: str, data: dict) -> dict:
         if schedule not in ({1, 3} if operation == "challenge_peak" else {1, 2}):
             raise ValueError("Invalid schedule")
         payload["schedule_type"] = schedule
+    if game == "sr" and operation.startswith("rogue"):
+        payload.update(
+            need_detail="true", schedule_type=int(data.get("schedule_type", 3))
+        )
+        if payload["schedule_type"] not in {1, 2, 3}:
+            raise ValueError("Invalid universe period")
+    if game == "sr" and operation in {
+        "spiralAbyss",
+        "challenge_story",
+        "challenge_boss",
+    }:
+        payload["need_all"] = (
+            "true"  # Include floor and formation details, not just the summary.
+        )
     if operation in {"role_combat", "hard_challenge"}:
         payload["need_detail"] = "true" if data.get("need_detail", True) else "false"
     if operation == "characterDetail":
@@ -149,6 +212,22 @@ def record_payload(game: str, uid: str, operation: str, data: dict) -> dict:
         if not isinstance(ids, list) or not 1 <= len(ids) <= 200:
             raise ValueError("Invalid character IDs")
         payload["character_ids"] = [positive_id(value) for value in ids]
+    if operation == "avatar_cardList":
+        payload.update(
+            limit=999,
+            offset=0,
+            need_avatar="true",
+            need_action="false",
+            need_stats="true",
+        )
+    if operation == "action_cardList":
+        payload.update(
+            limit=999,
+            offset=0,
+            need_avatar="false",
+            need_action="true",
+            need_stats="true",
+        )
     if operation == "avatarInfo":
         if game == "sr":
             payload["need_wiki"] = "true"
@@ -164,11 +243,23 @@ class Hoyolab:
     """Authorize each request using the immutable sender and selected game UID."""
 
     def __init__(
-        self, accounts: Accounts, *, factory: Callable = sdk_client, timeout: float = 25
+        self,
+        accounts: Accounts,
+        *,
+        factory: Callable = sdk_client,
+        timeout: float = 25,
+        challenge: Challenge | None = None,
+        records=None,
     ):
         self.accounts = accounts
         self.factory = factory
         self.timeout = timeout
+        # Automatic 1034 recovery is on by default; tests and offline callers can
+        # pass a Challenge with a stub runner, or False-like object to disable it.
+        self.challenge = Challenge() if challenge is None else challenge
+        # 幽境群榜的落库口：三条入口（原生文字 / 上游出图 / 公共授权）都走 query()，
+        # 所以只在网关这里登记一次，业务层不用各自再写一遍。None 表示不记账。
+        self.records = records
 
     async def verify_credentials(
         self, actor: str, game: str, uid: str, cookies: dict
@@ -283,72 +374,70 @@ class Hoyolab:
     async def prepare_login_devices(
         self, actor: str, roles: list[dict], *, registrar=None
     ) -> list[dict]:
-        """Register one matched client context for the new login's CN Genshin roles.
+        """Register the login's CN Miyoushe devices without changing credentials.
 
-        Args:
-            actor: Owner of the already persisted login.
-            roles: Authenticated roles returned by bind_login.
-            registrar: Optional registration transport for isolated contract tests.
-
-        Returns:
-            Public per-role results. A 1034 result means registered but still
-            awaiting human verification. Registration failure preserves login.
+        Existing matched devices are reused. A successful record or an explicit
+        challenge confirms registration; other failures never fabricate a device.
         """
         from .record_device import register_device
 
-        results, pending = [], []
+        results, registered = [], None
         for role in roles:
-            if role["game"] != "gs":
+            game, uid = role["game"], role["uid"]
+            if game_server(game, uid) not in {
+                "cn_gf01",
+                "cn_qd01",
+                "prod_gf_cn",
+                "prod_qd_cn",
+            }:
                 continue
-            uid = role["uid"]
-            if self.accounts.record_context(actor, "gs", uid):
+            if self.accounts.record_context(actor, game, uid):
                 results.append({"uid": uid, "state": "retained"})
-            else:
-                pending.append(uid)
-        if not pending:
-            return results
-        credentials = {
-            uid: self.accounts.credentials(actor, "gs", uid) for uid in pending
-        }
-        try:
-            async with asyncio.timeout(self.timeout):
-                headers = self.accounts.check_record_context(
-                    await (registrar or register_device)()
-                )
-                for uid in pending:
-                    cookies = credentials[uid]
-                    if not cookies or game_server("gs", uid) not in {
-                        "cn_gf01",
-                        "cn_qd01",
-                    }:
-                        raise ValueError(
-                            "Device registration requires an owned CN login"
-                        )
+                continue
+            cookies = self.accounts.credentials(actor, game, uid)
+            if not cookies:
+                results.append({"uid": uid, "state": "failed", "retcode": -100})
+                continue  # Never register a device for a role without this actor's login.
+            try:
+                async with asyncio.timeout(self.timeout):
+                    headers = self.accounts.request_context(actor, game, uid)
+                    if not headers:
+                        if registered is None:
+                            registered = self.accounts.check_record_context(
+                                await (registrar or register_device)()
+                            )
+                        headers = registered
+                    client = self.factory(
+                        cookies, game, uid, game_server(game, uid), headers=headers
+                    )
                     code, count = 0, None
                     try:
-                        client = self.factory(
-                            cookies, "gs", uid, game_server("gs", uid), headers=headers
+                        payload = await self._query(
+                            client,
+                            game,
+                            uid,
+                            "character" if game == "gs" else "dailyNote",
+                            {},
                         )
-                        roster = await self._query(client, "gs", uid, "character", {})
-                        ids = [positive_id(row["id"]) for row in roster["list"]]
-                        if not ids or len(ids) != len(set(ids)):
-                            raise IncompleteRoster()
-                        count = len(ids)
+                        if game == "gs":
+                            ids = [positive_id(row["id"]) for row in payload["list"]]
+                            if not ids or len(ids) != len(set(ids)):
+                                raise IncompleteRoster()
+                            count = len(ids)
                     except asyncio.CancelledError:
                         raise
-                    except Exception as exc:
-                        response = getattr(exc, "response", {})
+                    except Exception as error:
+                        response = getattr(error, "response", {})
                         code = (
                             response.get("retcode", -1)
                             if isinstance(response, Mapping)
                             else -1
                         )
-                    if self.accounts.credentials(actor, "gs", uid) != cookies:
+                    if self.accounts.credentials(actor, game, uid) != cookies:
                         results.append({"uid": uid, "state": "login_changed"})
                         continue
-                    if code in {0, 1034}:
-                        if not self.accounts.record_context(actor, "gs", uid):
-                            self.accounts.put_record_context(actor, "gs", uid, headers)
+                    if code == 0 or code in CHALLENGE_CODES:
+                        self.accounts.put_record_context(actor, game, uid, headers)
                         results.append(
                             {
                                 "uid": uid,
@@ -361,19 +450,16 @@ class Hoyolab:
                         )
                     else:
                         results.append({"uid": uid, "state": "failed", "retcode": code})
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            done = {result["uid"] for result in results}
-            results.extend(
-                {
-                    "uid": uid,
-                    "state": "failed",
-                    "retcode": -3 if isinstance(exc, TimeoutError) else -1,
-                }
-                for uid in pending
-                if uid not in done
-            )
+            except asyncio.CancelledError:
+                raise
+            except Exception as error:
+                results.append(
+                    {
+                        "uid": uid,
+                        "state": "failed",
+                        "retcode": -3 if isinstance(error, TimeoutError) else -1,
+                    }
+                )
         return results
 
     async def query(
@@ -383,6 +469,12 @@ class Hoyolab:
 
         No SDK exception, raw HTTP body, or Cookie is returned through RPC.
         """
+        client = None
+        headers: dict = {}
+        cookies: dict = {}
+        observed: dict[str, ChallengeRequest] = {}
+        original_hook = None
+        deadline = asyncio.get_running_loop().time() + QUERY_BUDGET
         try:
             server = game_server(game, uid)
             if (
@@ -402,6 +494,8 @@ class Hoyolab:
                 "compute",
             }
             supported |= game == "sr" and operation in {"detail", "compute"}
+            supported |= game == "zzz" and operation == "threshold"
+            supported |= game == "gs" and operation in {"blueprint", "furnishings"}
             if not supported:
                 return failure(-2, "此游戏尚未接入该查询类型。")
             cookies = self.accounts.credentials(actor, game, uid)
@@ -410,14 +504,14 @@ class Hoyolab:
                     -100,
                     "此查询需要该账号本人的米游社登录；公开UID绑定不包含登录权限。",
                 )
-            async with asyncio.timeout(self.timeout):
+            async with asyncio.timeout(
+                min(
+                    self.timeout, max(0.0, deadline - asyncio.get_running_loop().time())
+                )
+            ):
                 # The SDK overwrites per-request app/UA defaults. Its constructor
                 # headers are applied last, preserving the registered context.
-                headers = (
-                    self.accounts.record_context(actor, game, uid)
-                    if operation in RECORDS[game]
-                    else {}
-                )
+                headers = self.accounts.request_context(actor, game, uid)
                 client = self.factory(
                     cookies,
                     game,
@@ -425,14 +519,31 @@ class Hoyolab:
                     server,
                     **({"headers": headers} if headers else {}),
                 )
+                key = f"{actor}|{game}|{uid}|{hashlib.sha256(json.dumps(cookies, sort_keys=True).encode()).hexdigest()}"
+                if self.challenge and operation != "sign":
+                    self.challenge.apply_cached(client, key)
+                original_hook = getattr(client, "_request_hook", None)
+                if original_hook is not None:
+
+                    async def remember_request(
+                        method, url, *, params=None, data=None, **kwargs
+                    ):
+                        observed["request"] = ChallengeRequest(
+                            str(url),
+                            str(method).upper(),
+                            dict(data) if data is not None else None,
+                            dict(params) if params is not None else None,
+                            dict(kwargs.get("headers") or {}),
+                        )  # Keep only this authorized client's exact current SDK request.
+                        await original_hook(
+                            method, url, params=params, data=data, **kwargs
+                        )
+
+                    client._request_hook = remember_request
                 result = await self._query(client, game, uid, operation, data)
-            if hasattr(result, "model_dump"):
-                result = result.model_dump(mode="json")
-            elif hasattr(result, "_asdict"):
-                result = result._asdict()
-            if not isinstance(result, (Mapping, list, type(None))):
-                raise ValueError("Unexpected SDK result")
-            return {"retcode": 0, "data": result or {}}
+                packet = envelope(result)
+            self._remember_hard_challenge(actor, game, uid, operation, packet)
+            return packet
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -443,11 +554,148 @@ class Hoyolab:
                 )
             response = getattr(exc, "response", {})
             code = response.get("retcode") if isinstance(response, Mapping) else None
+            daily = (
+                (str(exc.gt), str(exc.challenge))
+                if operation == "sign"
+                and getattr(exc, "gt", None)
+                and getattr(exc, "challenge", None)
+                else None
+            )  # The SDK's DailyGeetestTriggered can carry retcode=0 plus an embedded risk result.
+            if (code in CHALLENGE_CODES or daily) and client is not None and cookies:
+                # One automatic attempt: solve the device challenge, then retry.
+                # Any failure inside keeps the original 1034 message below.
+                retried = await self._retry_after_challenge(
+                    client,
+                    actor,
+                    game,
+                    uid,
+                    operation,
+                    data,
+                    headers or {},
+                    cookies,
+                    request=observed.get("request"),
+                    daily=daily,
+                    deadline=deadline,
+                )
+                if retried is not None:
+                    return retried
+                if daily:
+                    return failure(1034, ERRORS[1034])
             if isinstance(code, int) and code in ERRORS:
+                if code in {-100, -101, 10001} and operation == "ys_ledger":
+                    return failure(
+                        code,
+                        "账本使用的授权票据已失效；战绩登录、账号绑定和历史仍保留，请重新扫码补齐账本授权。",
+                    )
                 return failure(code, ERRORS[code])
             if isinstance(exc, TimeoutError):
                 return failure(-3, "米游社查询超时，请稍后重试。")
             return failure(-1, "米游社查询失败，请检查账号状态或稍后重试。")
+        finally:
+            if client is not None and original_hook is not None:
+                client._request_hook = original_hook  # Do not retain closures or private arguments after completion.
+
+    def _remember_hard_challenge(
+        self, actor: str, game: str, uid: str, operation: str, packet: dict
+    ) -> None:
+        """Keep one successful 幽境 reply for the group board.
+
+        The group board never asks the service anything itself: it only re-ranks
+        what an owner already fetched, so an account joins the board the moment
+        it runs ``#幽境`` once. A storage failure must not fail the query.
+        """
+        if self.records is None or operation != "hard_challenge":
+            return
+        if not isinstance(packet, dict) or packet.get("retcode") != 0:
+            return
+        try:
+            self.records.save(actor, game, uid, packet.get("data") or {})
+        except Exception as error:  # noqa: BLE001 - 记不下来也不能把这次查询搞挂
+            logger.warning(
+                "Miao hard challenge record was not saved: %s", type(error).__name__
+            )
+
+    async def _retry_after_challenge(
+        self,
+        client,
+        actor: str,
+        game: str,
+        uid: str,
+        operation: str,
+        data: dict | None,
+        headers: dict,
+        cookies: dict,
+        *,
+        request: ChallengeRequest | None = None,
+        daily: tuple[str, str] | None = None,
+        deadline: float | None = None,
+    ) -> dict | None:
+        """Solve the 1034 challenge and rerun the same query, or None on failure."""
+        if not self.challenge or (
+            operation not in RECORDS[game] and request is None and daily is None
+        ):
+            return None
+        if operation == "sign" and daily is None:
+            return None  # Never probe a mutating sign endpoint; its embedded proof has a dedicated SDK protocol.
+        if game_server(game, uid) not in {
+            "cn_gf01",
+            "cn_qd01",
+            "prod_gf_cn",
+            "prod_qd_cn",
+        }:
+            return None  # The overseas MMT protocol differs from this registered CN-device flow.
+        key = f"{actor}|{game}|{uid}|{hashlib.sha256(json.dumps(cookies, sort_keys=True).encode()).hexdigest()}"
+        try:
+            async with asyncio.timeout_at(
+                deadline or asyncio.get_running_loop().time() + QUERY_BUDGET
+            ):
+                if daily:
+                    return (
+                        envelope(None)
+                        if await self.challenge.recover_daily(client, *daily, key)
+                        else None
+                    )
+                endpoint, method = RECORDS[game].get(operation, ("", "GET"))
+                payload = (
+                    record_payload(game, uid, operation, data or {})
+                    if request is None
+                    else {}
+                )
+                recovered = await self.challenge.recover(
+                    client,
+                    cookies,
+                    headers,
+                    uid,
+                    endpoint,
+                    method,
+                    payload,
+                    key,
+                    game=game,
+                    request=request,
+                )
+                if not recovered:
+                    return None
+                return envelope(await self._query(client, game, uid, operation, data))
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            self.challenge.invalidate(client, key, failed=True)
+            logger.warning(
+                "Miao automatic verification retry failed; game=%s operation=%s error=%s",
+                game,
+                operation,
+                type(error).__name__,
+            )
+            response = getattr(error, "response", {})
+            code = response.get("retcode") if isinstance(response, Mapping) else None
+            if isinstance(code, int) and code in ERRORS:
+                if code in {-100, -101, 10001} and operation == "ys_ledger":
+                    return failure(
+                        code,
+                        "账本使用的授权票据已失效；战绩登录、账号绑定和历史仍保留，请重新扫码补齐账本授权。",
+                    )
+                return failure(code, ERRORS[code])
+            return None
 
     async def verify_record_context(
         self, actor: str, game: str, uid: str, headers: dict
@@ -489,6 +737,31 @@ class Hoyolab:
         return {"characters": len(ids), "details": len(details["list"])}
 
     async def _query(self, client, game: str, uid: str, operation: str, data: dict):
+        if game == "zzz" and operation == "threshold":
+            return await client.get_threshold_simulation(
+                uid=int(uid), previous=data.get("schedule_type") == 2, raw=True
+            )  # SDK resolves the live period ID and response version.
+        if game == "gs" and operation in {"blueprint", "furnishings"}:
+            code = str(data.get("code", ""))
+            if not code.isdigit() or not 1 <= len(code) <= 20:
+                raise ValueError("Invalid replica code")
+            region = game_server(
+                game, uid
+            )  # The selected account owns the region choice.
+            if operation == "blueprint":
+                return {
+                    "furnishings": [
+                        item.model_dump(mode="json")
+                        for item in await client.get_teapot_replica_blueprint(
+                            int(code), region=region
+                        )
+                    ]
+                }
+            return (
+                await client.furnishings_calculator()
+                .with_replica(int(code), region=region)
+                .calculate()
+            )
         if game == "gs" and operation == "characterDetail":
             payload = record_payload(game, uid, operation, data)
             requested = list(dict.fromkeys(payload["character_ids"]))
@@ -539,12 +812,24 @@ class Hoyolab:
             ):
                 raise ValueError("Invalid ledger month")
             if game == "zzz":
-                return await client.get_zzz_diary(
-                    int(uid), month=str(month) if month else None
+                host = (
+                    "https://api-takumi.mihoyo.com"
+                    if game_server(game, uid) == "prod_gf_cn"
+                    else "https://sg-public-api.hoyolab.com"
                 )
+                return await client.request_hoyolab(
+                    host + "/event/nap_ledger/month_info",
+                    params={
+                        "uid": int(uid),
+                        "region": game_server(game, uid),
+                        "month": str(month) if month else "",
+                    },
+                )  # The pinned SDK's NAP_LEDGER route is overseas-only; keep CN credentials on the domestic route.
             return await client.request_ledger(int(uid), month=month)
         if operation == "sign":
-            return await client.claim_daily_reward()
+            return await client.claim_daily_reward(
+                reward=False
+            )  # Reward-list failures must never repeat an accepted sign request.
         if operation == "sign_info":
             return await client.get_reward_info()
         if game == "sr" and operation in {"detail", "compute"}:

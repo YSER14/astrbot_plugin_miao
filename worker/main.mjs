@@ -1,9 +1,10 @@
 /** Bounded JSON-line transport. Logs never share the stdout protocol stream. */
 import readline from 'node:readline';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { redactSecrets } from './redact.mjs';   // stderr 是唯一日志出口，写之前先抹凭据
 
 const output = process.stdout.write.bind(process.stdout);
-const diagnostic = (...args) => process.stderr.write(`[miao] ${args.map(String).join(' ')}\n`);
+const diagnostic = (...args) => process.stderr.write(`[miao] ${redactSecrets(args.map(String).join(' '))}\n`);
 console.log = diagnostic;
 console.info = diagnostic;
 console.warn = diagnostic;

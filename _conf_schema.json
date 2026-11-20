@@ -39,6 +39,26 @@
   "description": "接管更多通用帮助别名；默认关闭，明确的 #帮助 始终等同 #喵喵帮助",
   "default": false
  },
+ "hard_rank": {
+  "type": "bool",
+  "description": "启用幽境危战群排名：发 #幽境排名 时自动读取本群已绑定账号（需米游社登录）的本期成绩",
+  "default": true
+ },
+ "auto_hard_rank": {
+  "type": "bool",
+  "description": "每天自动拉一遍所有已登录账号的幽境战绩；默认关，发 #幽境排名 时本来就会补",
+  "default": false
+ },
+ "hard_rank_hour": {
+  "type": "int",
+  "description": "幽境自动补齐的小时（0-23，北京时间）",
+  "default": 5
+ },
+ "hard_rank_minute": {
+  "type": "int",
+  "description": "幽境自动补齐的分钟（0-59）",
+  "default": 7
+ },
  "auto_sign": {
   "type": "bool",
   "description": "每天自动给已登录的米游社账号签到；默认关，开关后才生效",
@@ -93,6 +113,11 @@
   "type": "bool",
   "description": "启用梁氏预设、分享码和扩展计算；真人评分与群榜口径保持统一",
   "default": false
+ },
+ "panelmodel": {
+  "type": "string",
+  "description": "梁氏预设面板版本，对应 replace/data 下实际目录（0/1/2/li 等）；非法或缺目录时回退默认1",
+  "default": "1"
  },
  "calc_mode": {
   "type": "string",

@@ -11,8 +11,9 @@ import re
 from dataclasses import dataclass
 
 from .accounts import Accounts
+from .cards import mask_uid
 from .hoyolab import Hoyolab, positive_id
-from .messages import Incoming
+from .messages import Incoming, at_reply
 
 HELP = "星铁养成：*养成计算 流萤 80 80 6 10 10 10\n也可：*流萤养成 80 80 6 10 10 10\n依次为角色、光锥、普攻、战技、终结技、天赋目标；未填项目按最高等级计算。\n末尾加「全行迹」才会把额外行迹算进去（默认不算）。"
 TRACE_NAMES = {
@@ -248,16 +249,24 @@ class Growth:
         except ValueError:
             await reply(HELP)
             return
-        if any(user not in {event.self_id, event.user_id} for user in event.mentions):
-            await reply("养成背包查询仅操作你本人绑定并登录的账号。")
-            return
-        account = self.accounts.selected(event.actor, "sr")
+        # 养成计算只读：@ 谁就按谁的绑定和登录算，没 @ 就是自己的。
+        who = event.mentioned_user()
+        actor = event.actor_of(who) if who else event.actor
+        account = self.accounts.selected(actor, "sr")
         if not account:
-            await reply("请先绑定星铁UID并扫码登录。")
+            await reply(
+                at_reply(who, "还没有绑定星铁 UID。")
+                if who
+                else "请先绑定星铁UID并扫码登录。"
+            )
             return
         uid = account["uid"]
-        if not self.accounts.credentials(event.actor, "sr", uid):
-            await reply("星铁养成背包查询需要你本人登录米游社。")
+        if not self.accounts.credentials(actor, "sr", uid):
+            await reply(
+                at_reply(who, "这个账号没有米游社登录，算不出 ta 的背包。")
+                if who
+                else "星铁养成背包查询需要你本人登录米游社。"
+            )
             return
         character = await self.engine.request(
             "character", {"game": "sr", "name": target.name}
@@ -265,7 +274,7 @@ class Growth:
         if not character or character.get("game") != "sr":
             await reply("没有找到这个星铁角色，请检查角色名或别名。")
             return
-        record = await self.gateway.query(event.actor, "sr", uid, "avatarInfo")
+        record = await self.gateway.query(actor, "sr", uid, "avatarInfo")
         if record["retcode"] != 0:
             await reply(record["message"])
             return
@@ -282,7 +291,7 @@ class Growth:
             (owned or {}).get("id") or character.get("wire_id", character["id"])
         )
         detail = await self.gateway.query(
-            event.actor,
+            actor,
             "sr",
             uid,
             "detail",
@@ -308,7 +317,7 @@ class Growth:
             await reply("返回的角色或行迹等级不完整，暂时无法可靠计算。")
             return
         computed = await self.gateway.query(
-            event.actor, "sr", uid, "compute", {"body": body}
+            actor, "sr", uid, "compute", {"body": body}
         )
         if computed["retcode"] != 0:
             hint = (
@@ -336,7 +345,7 @@ class Growth:
                 row["lack"] = stock["lack"]
         data = {
             "character": character,
-            "uid": uid,
+            "uid": mask_uid(uid),  # Display only; every query above used the raw UID.
             "body": body,
             "materials": rows,
             "inventory": bool(stocks),

@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { scope } from './main.mjs';
+import { currentPanelModel, listPresetModels, presetPlayerFile, refreshPresets, resolvePanelModel } from './liangshi-preset.mjs';
+export { refreshPresets, resolvePanelModel, listPresetModels };
 
 let installed;
 
@@ -12,7 +14,7 @@ export async function loadAddons(models) {
   const { default: Plugin } = await import(pathToFileURL(path.resolve('plugins/miao-plugin/components/common/Plugin.js')).href);
   globalThis.plugin = Plugin;
   const { installLiangshi, liangshiApps } = await import('./liangshi.mjs');
-  installLiangshi(models);
+  await installLiangshi(models);
   const apps = await liangshiApps();
   // 已下线的两个：breadShop（面包小游戏，要按群存档且有空缓存报错）、
   // AkashaAbyss（虚空深渊使用率，源站 akashadata 的数据停在 4.6/2024-06，
@@ -41,16 +43,25 @@ export function recognizesPreset(event) {
 }
 
 /** Populate only the selected simulation, without overwriting personal edits. */
-export async function preparePreset(event) {
+export async function preparePreset(event, options = {}) {
   const match = /(?:^|\D)(10000000[0-5])(?:\D|$)/.exec(event.msg);
   if (!match) return false;
   const uid = match[1];
   if (!['gs', 'sr'].includes(event.game)) return false;
+  const vendor = options.vendor || path.join(process.cwd(), 'plugins/liangshi-calc');
+  const available = listPresetModels(vendor);
+  const resolved = resolvePanelModel(currentPanelModel({ panelmodel: options.panelmodel ?? scope.getStore()?.addonSettings?.panelmodel }), available);
+  if (resolved.fallback) {
+    const why = resolved.reason === 'invalid-name'
+      ? '预设名非法'
+      : '预设目录不存在';
+    await event.reply(why + '，已回退到默认版本 ' + resolved.model + '。');
+  }
   const folder = path.join(miaoDataRoot(), 'data/PlayerData', event.game);
   const target = path.join(folder, uid + '.json');
   if (!fs.existsSync(target)) {
-    const source = path.resolve('plugins/liangshi-calc/replace/data/1/PlayerData', event.game, uid + '.json');
-    if (!fs.existsSync(source)) {
+    const source = presetPlayerFile(vendor, resolved.model, event.game, uid);
+    if (!source || !fs.existsSync(source)) {
       await event.reply('这个预设目前没有该游戏的数据，请选择其他预设。');
       return true;
     }

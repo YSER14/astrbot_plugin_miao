@@ -196,6 +196,22 @@ class Accounts:
             for row in rows
         ]
 
+    def known_uids(self) -> list[str]:
+        """Return every account id this install stores, for display masking only.
+
+        The send boundary needs the ids it already knows before it can mask them
+        (``messages.mask_chain``). This list is never used to query, cache or
+        name a file; those still take the exact id the caller resolved.
+
+        Returns:
+            Distinct account ids of every bound account.
+        """
+        with sqlite3.connect(self.path) as db:
+            rows = db.execute(
+                "SELECT DISTINCT uid FROM accounts ORDER BY uid"
+            ).fetchall()
+        return [str(row[0]) for row in rows]
+
     def for_members(
         self, platform: str, bot: str, members: set[str], game: str
     ) -> list[dict]:
@@ -534,6 +550,28 @@ class Accounts:
                     "INSERT OR IGNORE INTO account_defaults VALUES(?,?,?)",
                     (actor, game, remaining[0]),
                 )
+
+    def request_context(self, actor: str, game: str, uid: str) -> dict[str, str]:
+        """Reuse a registered Miyoushe device only for the exact same login.
+
+        Device registration belongs to the Miyoushe app login, while record
+        storage remains scoped to game and UID. Cross-game reuse requires the
+        same actor and identical current credentials on both bindings.
+        """
+        exact = self.record_context(actor, game, uid)
+        if exact or game == "gs" or game_server(game, uid) not in {"prod_gf_cn", "prod_qd_cn"}:
+            return exact  # Keep Genshin's own per-UID registration contract unchanged.
+        cookies = self.credentials(actor, game, uid)
+        if not cookies:
+            return {}
+        digest = hashlib.sha256(json.dumps(cookies, sort_keys=True).encode()).hexdigest()
+        with sqlite3.connect(self.path) as db:
+            candidates = db.execute("SELECT c.headers,a.cookies FROM record_contexts c JOIN accounts a USING(actor,game,uid) WHERE c.actor=? AND c.credential_digest=? ORDER BY c.updated DESC", (actor, digest)).fetchall()
+        for headers, donor_cookies in candidates:
+            if not donor_cookies or hashlib.sha256(json.dumps(json.loads(donor_cookies), sort_keys=True).encode()).hexdigest() != digest:
+                continue  # Replacing the donor login immediately invalidates its old context.
+            return self.check_record_context(json.loads(headers))
+        return {}
 
     def revoke(self, actor: str, game: str):
         """Delete this sender's game credentials while retaining public UID bindings."""

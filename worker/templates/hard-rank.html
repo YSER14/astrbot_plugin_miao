@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<!-- 群幽境危战榜。miao/hard_rank.py 的 HardRank.card(board, page=1) 提供显示字段。
+     火元素底图、字体、名次徽章和卡片底纹沿用喵喵角色排行。 -->
+<style>
+  @font-face {
+    font-family: RankTitle;
+    src: url("{{_res_path}}common/font/NZBZ.woff") format("woff");
+  }
+  @font-face {
+    font-family: RankNumber;
+    src: url("{{_res_path}}common/font/tttgbnumber.woff") format("woff");
+  }
+  @font-face {
+    font-family: RankText;
+    src: url("{{_res_path}}common/font/HYWH-65W.woff") format("woff");
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #260b0b; color: #fff8f0; font: 18px RankText, "Noto Sans CJK SC", sans-serif; }
+  #container {
+    width: 980px;
+    padding: 42px 12px 18px;
+    background: linear-gradient(180deg, #18040580, #581a0f30 55%, #28090882),
+                url("{{_res_path}}common/bg/bg-pyro.webp") center / cover no-repeat,
+                #451715;
+  }
+  h1 {
+    margin: 0 14px 21px;
+    font: 40px/1.2 RankNumber, RankTitle, RankText, sans-serif;
+    text-shadow: 1px 2px 3px #180407;
+  }
+
+  /* 说明框和榜单行共用角色排行的细边和阴影。 */
+  .summary, .entries li, .empty {
+    border: 1px solid #fff5e648;
+    border-radius: 13px;
+    box-shadow: 1px 2px 4px #16100ebf;
+  }
+  .summary, .empty { background: linear-gradient(#181e23, #1b1213); }
+  .summary { margin-bottom: 6px; overflow: hidden; }
+  .summary h2 {
+    padding: 11px 22px;
+    border-bottom: 1px solid #fff5e632;
+    color: #d3bc8e;
+    font-size: 19px;
+    font-weight: 400;
+  }
+  .summary-body { padding: 12px 22px 13px; }
+  .season { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 14px; }
+  .season strong { font-size: 24px; color: #fff8f0; }
+  .pill { padding: 3px 8px; border-radius: 5px; background: #a67a43; color: #fff9ea; font-size: 15px; }
+  .dates { margin-left: auto; color: #d3c2b8; font: 16px RankNumber, RankText, sans-serif; }
+  .meta { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 11px; color: #e7ded8; font-size: 15px; }
+  .meta .page { color: #e6c991; }
+  .meta li { margin-left: 17px; padding-left: 1px; }
+  .meta li::marker { color: #d3bc8e; }
+
+  .entries { display: grid; gap: 5px; list-style: none; }
+  .entries li {
+    display: grid;
+    grid-template-columns: 46px 56px minmax(0, 1fr) auto 156px;
+    align-items: center;
+    gap: 12px;
+    min-height: 74px;
+    padding: 7px 18px 7px 11px;
+    background: linear-gradient(0deg, #521b14a6, #2b303a00 73%),
+                url("{{_res_path}}common/cont/card-bg.png") left top / auto 100% repeat-x,
+                #2b303a;
+  }
+  .rank {
+    justify-self: center;
+    width: 31px;
+    height: 31px;
+    text-align: center;
+    background: url("{{_res_path}}character/imgs/mark-icon.png") left center / auto 100% no-repeat;
+    font: 17px/31px RankNumber, sans-serif;
+    text-shadow: 1px 1px 2px #47190d;
+  }
+  .rank.first { filter: drop-shadow(0 0 5px #ff724e8c); font-size: 20px; }
+  .face {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 56px;
+    height: 56px;
+    overflow: hidden;
+    border: 1px solid #fff6e5;
+    border-radius: 50%;
+    background: linear-gradient(140deg, #eee0be, #a68d61);
+    box-shadow: 1px 2px 3px #141213;
+    color: #282325;
+    font-size: 25px;
+  }
+  .face img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  .entries li:nth-child(4n+2) .face { background: linear-gradient(140deg, #e0e8ef, #8ca2b7); }
+  .entries li:nth-child(4n+3) .face { background: linear-gradient(140deg, #f1d2b8, #b38260); }
+  .entries li:nth-child(4n) .face { background: linear-gradient(140deg, #badae0, #719e9c); }
+  .who { min-width: 0; text-shadow: 1px 1px 2px #171317; }
+  .who b { display: block; color: #d3bc8e; font-size: 23px; overflow-wrap: anywhere; }
+  .who span { display: block; margin-top: 3px; font: 17px RankNumber, RankText, sans-serif; }
+  .tags { display: flex; gap: 7px; }
+  .tag { padding: 4px 9px; border-radius: 5px; font-size: 15px; white-space: nowrap; }
+  .tag.solo { background: #276951; }
+  .tag.multi { background: #514388; }
+  .tag.lv { border: 1px solid #d3bc8e8c; color: #f0d5a6; font-family: RankNumber, sans-serif; }
+  .tag.lv.top { border-color: transparent; background: #cf4b24; color: #fff8eb; }
+  .time {
+    padding: 4px 0 4px 12px;
+    border-left: 1px solid #fff5e64d;
+    text-align: right;
+    white-space: nowrap;
+    font: 26px RankNumber, RankText, sans-serif;
+    text-shadow: 1px 1px 2px #171317;
+  }
+  .time em { margin-right: 7px; font: 14px RankText, sans-serif; color: #d3c2b8; }
+
+  .empty { display: grid; justify-items: center; gap: 14px; padding: 26px 24px; text-align: center; }
+  .ring { width: 58px; height: 58px; border: 1px solid #d3bc8e; border-radius: 50%; color: #d3bc8e; font: 30px/56px RankNumber, sans-serif; }
+  .empty h2 { color: #d3bc8e; font-size: 23px; }
+  .empty p { color: #e7ded8; font-size: 16px; }
+  .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; width: 100%; }
+  .step { padding: 12px 14px; border: 1px solid #fff5e631; border-radius: 8px; background: #35333a; text-align: left; }
+  .step i { margin-right: 5px; color: #e6c991; font: 18px RankNumber, sans-serif; }
+  .step b { color: #ead7b1; font-size: 16px; }
+  .step span { display: block; margin-top: 6px; color: #e7ded8; font-size: 14px; line-height: 1.55; }
+  .foot { margin: 14px 12px 0; padding-top: 10px; border-top: 1px solid #fff5e633; color: #ecdbcf; font-size: 15px; line-height: 1.6; }
+  .foot .tip { font-size: 14px; }
+  .mark { margin-top: 8px; text-align: center; color: #f4e2d3; font-size: 15px; text-shadow: 1px 1px 2px #171317; }
+</style>
+</head>
+<body>
+<main id="container">
+  <h1>#幽境危战排名</h1>
+  <section class="summary">
+    {{if title}}<h2>{{title}}</h2>{{/if}}
+    <div class="summary-body">
+      <div class="season">
+        {{if season}}<strong>{{season}}</strong>{{/if}}
+        <span class="pill">{{modeLabel || '最佳成绩'}}</span>
+        {{if dates}}<span class="dates">{{dates}}</span>{{/if}}
+      </div>
+      {{if meta && meta.length}}
+      <ul class="meta">
+        {{each meta item idx}}<li{{if idx === 0}} class="page"{{/if}}>{{item}}</li>{{/each}}
+      </ul>
+      {{/if}}
+    </div>
+  </section>
+  {{if rows && rows.length}}
+  <ol class="entries">
+    {{each rows row}}
+    <li>
+      <div class="rank{{if row.rank === 1}} first{{/if}}">{{row.rank}}</div>
+      <div class="face">
+        {{if row.name}}{{row.name.slice(0, 1)}}{{/if}}
+        {{if row.avatar_url}}<img alt="" data-avatar="{{row.avatar_url}}">{{/if}}
+      </div>
+      <div class="who">
+        {{if row.name}}<b>{{row.name}}</b>{{/if}}{{if row.uid}}<span>{{row.uid}}</span>{{/if}}
+      </div>
+      <div class="tags">
+        {{if row.mode}}<span class="tag {{if row.mode_class === 'multi'}}multi{{else}}solo{{/if}}">{{row.mode}}</span>{{/if}}
+        {{if row.level}}<span class="tag lv{{if row.level_top}} top{{/if}}">N{{row.level}}</span>{{/if}}
+      </div>
+      <div class="time">{{if row.time}}<em>用时</em>{{row.time}}{{/if}}</div>
+    </li>
+    {{/each}}
+  </ol>
+  {{else if empty}}
+  <section class="empty">
+    {{if empty.ring}}<div class="ring">{{empty.ring}}</div>{{/if}}
+    {{if empty.title}}<h2>{{empty.title}}</h2>{{/if}}
+    {{if empty.body}}<p>{{empty.body}}</p>{{/if}}
+    {{if empty.steps && empty.steps.length}}
+    <div class="steps">
+      {{each empty.steps step}}
+      <div class="step">
+        {{if step.no}}<i>{{step.no}}</i>{{/if}}
+        {{if step.title}}<b>{{step.title}}</b>{{/if}}
+        {{if step.desc}}<span>{{step.desc}}</span>{{/if}}
+      </div>
+      {{/each}}
+    </div>
+    {{/if}}
+  </section>
+  {{/if}}
+  <footer class="foot">
+    {{if coverage}}<p>{{coverage}}</p>{{/if}}
+    {{if tip}}<p class="tip">{{tip}}</p>{{/if}}
+    <div class="mark">米游社战绩 · 喵喵</div>
+  </footer>
+</main>
+</body>
+</html>

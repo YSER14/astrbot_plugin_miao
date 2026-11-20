@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0; color: #221d31; background: #f0edf2; font: 16px "Noto Sans CJK SC", "Microsoft Yahei", sans-serif }
+    #miao-render { width: 1100px; padding: 28px }
+    header { padding: 28px 32px; color: #fcf5ec; background: linear-gradient(115deg,#211831,#3a2f50); border-radius: 18px }
+    .heading, .pool-heading { display: flex; align-items: center; justify-content: space-between; gap: 18px }
+    h1, h2, p { margin: 0 }
+    h1 { font-size: 36px; letter-spacing: .05em }
+    .account { color: #e2c998; margin-top: 5px }
+    .scope { text-align: right; line-height: 1.7; color: #e2c998 }
+    .metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 15px 10px }
+    header .metrics { margin: 23px 0 18px; padding-top: 16px; border-top: 1px solid #ffffff35 }
+    .metric b { display: block; font-size: 26px; font-variant-numeric: tabular-nums; line-height: 1.15 }
+    .metric span { display: block; font-size: 13px; opacity: .82; margin-top: 3px }
+    .notes { color: #e7d9ec; font-size: 13px; line-height: 1.7 }
+    main { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; margin-top: 18px }
+    main.single { grid-template-columns: minmax(0, 1fr) }
+    .column { display: grid; gap: 16px }
+    .column:empty { display: none }
+    section { background: #fffdf9; padding: 18px; border: 1px solid #ded5e3; border-radius: 14px }
+    .pool-heading { padding-bottom: 12px; margin-bottom: 15px; border-bottom: 2px solid #e7dfec }
+    h2 { font-size: 22px }
+    .pool-heading b { color: #654c78; font-size: 22px }
+    .period { color: #514761; font-size: 13px; margin-top: 16px }
+    .year { color: #514761; display: flex; align-items: center; gap: 10px; font-size: 13px; margin: 15px 0 7px }
+    .year::after { content: ""; height: 1px; background: #e5dce9; flex: 1 }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(78px,1fr)); gap: 8px }
+    figure { position: relative; margin: 0; min-width: 0; text-align: center; background: #eee4d7; border-radius: 7px; overflow: hidden }
+    .portrait { height: 68px; line-height: 68px; color: #765a58; background: radial-gradient(at bottom,#dfb77f,#9c6749) }
+    .portrait img { width: 100%; height: 100%; object-fit: contain; vertical-align: top }
+    figcaption { font-size: 11px; padding: 3px 2px 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+    time { display: block; font-size: 11px; padding-bottom: 4px; color: #4e4358 }
+    .pity, .up { position: absolute; top: 0; padding: 1px 5px; font-size: 12px; font-weight: bold }
+    .pity { left: 0; color: white; border-bottom-right-radius: 5px }
+    .up { right: 0; background: #281d32; color: white; border-bottom-left-radius: 5px }
+    .early { background: #f7dc88; color: #382807 }
+    .green { background: #15664f }
+    .violet { background: #5a3889 }
+    .late { background: #963448 }
+    footer { text-align: right; color: #5d5269; font-size: 13px; margin-top: 13px }
+  </style>
+</head>
+<body>
+<div id="miao-render">
+  <header>
+    <div class="heading">
+      <div>
+        <h1>原神祈愿记录</h1>
+        <p class="account">UID {{uid}}{{if rated}} · {{rated.title || rated.label || '欧气估算'}} · 模型估算超过 {{rated.percent}}%{{if rated.fewSample}} · 样本较少{{/if}}{{/if}}</p>
+      </div>
+      <p class="scope">{{if full}}全部已存记录{{else}}近一年已存记录{{/if}} · {{sections.length}} 个卡池<br>第 {{page}} / {{pages}} 页</p>
+    </div>
+    <div class="metrics">
+      {{each metrics m}}<div class="metric"><b>{{m.value}}</b><span>{{m.label}}</span></div>{{/each}}
+    </div>
+    <p class="notes">按本图所选范围统计。首个五星的小保底状态未知，连 UP 和连歪跳过大保底。UP 平均只计已完成的 UP 花费。</p>
+    {{if unknown}}<p class="notes">有 {{unknown}} 条记录缺少可确认的稀有度，已计入总抽数。</p>{{/if}}
+    {{if pages > 1}}<p class="notes">在查询指令后加「第 N 页」查看对应页。</p>{{/if}}
+  </header>
+  <main class="{{if sections.length === 1}}single{{/if}}">
+    {{each columns column}}
+    <div class="column">
+      {{each column pool}}
+      <section>
+        <div class="pool-heading"><h2>{{pool.label}}</h2><b>{{pool.total}} 抽</b></div>
+        <div class="metrics">
+          {{each pool.metrics m}}<div class="metric"><b>{{m.value}}</b><span>{{m.label}}</span></div>{{/each}}
+        </div>
+        <p class="period">记录范围 {{pool.from}} ～ {{pool.to}}</p>
+        {{each pool.years group}}
+        <div class="year">{{group.year}} 年 · 五星</div>
+        <div class="grid">
+          {{each group.cards card}}
+          <figure>
+            <div class="portrait">
+              {{if card.image}}<img src="{{_res_path}}{{card.image}}" alt="" onerror="this.remove()">{{else}}✦{{/if}}
+            </div>
+            <span class="pity {{card.tone}}">{{card.pity}}</span>{{if card.up}}<span class="up">UP</span>{{/if}}
+            <figcaption>{{card.name}}</figcaption><time>{{card.date}}</time>
+          </figure>
+          {{/each}}
+        </div>
+        {{/each}}
+      </section>
+      {{/each}}
+    </div>
+    {{/each}}
+  </main>
+  <footer>喵喵 · 原神祈愿</footer>
+</div>
+</body>
+</html>

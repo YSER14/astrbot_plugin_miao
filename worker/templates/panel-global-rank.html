@@ -1,0 +1,40 @@
+<!-- 原神面板底部的 Ark 样本分布。render.mjs 将本片段注入喵喵页脚前。 -->
+<style>
+  .ark-panel-rank { margin: 12px 0; border: 1px solid #ffffff36; border-radius: 12px; overflow: hidden; background: #17181de8; color: #efedf0; }
+  .ark-panel-rank header { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 12px 16px; background: #0b0c1180; }
+  .ark-panel-rank h2 { margin: 0; color: #e5c88a; font-size: 21px; font-weight: 600; }
+  .ark-panel-rank small { color: #bcb9c2; font-size: 12px; }
+  .ark-panel-charts { display: flex; gap: 9px; padding: 0 10px 10px; }
+  .ark-panel-chart { flex: 1; min-width: 0; padding: 10px 12px; border: 1px solid #ffffff24; border-radius: 8px; background: #ffffff09; }
+  .ark-panel-chart h3 { margin: 0 0 3px; font-size: 15px; color: #fae5b5; }
+  .ark-panel-chart p { margin: 0; color: #cbc7d2; font-size: 12px; }
+  .ark-panel-chart svg { width: 100%; height: 70px; display: block; margin-top: 6px; }
+  .ark-panel-axis { display: flex; justify-content: space-between; padding: 0 5px; color: #bcb9c2; font-size: 11px; }
+  .ark-panel-metrics { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 7px; font-size: 12px; }
+  .ark-panel-metrics b { color: #fae5b5; font-weight: 600; }
+  .ark-panel-owner-rank { margin-top: 5px !important; color: #f2d59c !important; }
+</style>
+<section class="ark-panel-rank">
+  <header>
+    <h2>全服练度排名</h2>
+    <small>Ark 社区面板样本</small>
+  </header>
+  <div class="ark-panel-charts">
+    {{each charts chart}}
+    <section class="ark-panel-chart">
+      <h3>{{chart.title}}</h3>
+      <p>{{chart.total}} 份样本{{if chart.scenario}} · {{chart.scenario}}{{/if}}</p>
+      <svg viewBox="0 0 360 80" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M6 6H354 M6 40H354 M6 74H354" fill="none" stroke="#ffffff28" stroke-width="1" />
+        <polyline points="{{chart.curve}}" fill="none" stroke="#efc978" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" />
+      </svg>
+      <div class="ark-panel-axis"><span>前 1%</span><span>前 50%</span><span>前 99%</span></div>
+      <div class="ark-panel-metrics">
+        {{if chart.top10}}<span>前 10% <b>{{chart.top10}}</b></span>{{/if}}
+        {{if chart.top50}}<span>前 50% <b>{{chart.top50}}</b></span>{{/if}}
+      </div>
+      {{if chart.rank}}<p class="ark-panel-owner-rank">Ark 已收录名次 {{chart.rank}}</p>{{/if}}
+    </section>
+    {{/each}}
+  </div>
+</section>
