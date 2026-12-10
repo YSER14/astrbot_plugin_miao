@@ -343,6 +343,13 @@ def prepare(source: Path, destination: Path, *, expected_commit: str | None = No
     templates.mkdir(parents=True, exist_ok=True)
     for file in (PLUGIN_ROOT / "worker" / "templates").glob("*.html"):
         shutil.copyfile(file, templates / file.name)
+    # 难度徽记跟模板走，渲染时从 resources/astrbot/medals/ 读取。
+    medals = PLUGIN_ROOT / "worker" / "templates" / "medals"
+    if medals.is_dir():
+        medal_dir = templates / "medals"
+        medal_dir.mkdir(parents=True, exist_ok=True)
+        for file in medals.glob("*.png"):
+            shutil.copyfile(file, medal_dir / file.name)
     shutil.copyfile(PLUGIN_ROOT / "worker" / "package.json", destination / "package.json")
     lock = PLUGIN_ROOT / "worker" / "package-lock.json"
     if lock.is_file():

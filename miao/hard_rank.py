@@ -108,9 +108,30 @@ def clock_time(seconds: int) -> str:
     return f"{seconds}秒"
 
 
+def medal_name(level: int, seconds: int) -> str:
+    """Pick the difficulty badge stem shown beside the tier number.
+
+    Tiers 1–5 use ``medal_1`` … ``medal_5``. Tier 6 uses ``medal_6``, and a
+    tier-6 clear of 180 seconds or less uses the wreath badge ``medal_6_plus``.
+    Anything else has no badge; the number is still shown.
+    """
+    if level >= 6 and 0 < seconds <= 180:
+        return "6_plus"
+    if level >= 6:
+        return "6"
+    if 1 <= level <= 5:
+        return str(level)
+    return ""
+
+
 def day(value: int) -> str:
-    """Date only; the season range in the card header does not need seconds."""
+    """Date only; the text board does not need a clock time."""
     return datetime.fromtimestamp(value, LOCAL).strftime("%m-%d")
+
+
+def stamp(value: int) -> str:
+    """Full China-time stamp for the image header, ``2026-12-23 10:00:00``."""
+    return datetime.fromtimestamp(value, LOCAL).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _whole(value) -> int:
@@ -472,7 +493,14 @@ class HardRank:
         result["truncated"] = result["total"] > TOP_LIMIT
         return result
 
-    def text(self, board: dict, *, page: int = 1) -> str:
+    def text(
+        self,
+        board: dict,
+        *,
+        page: int = 1,
+        ranks: dict | None = None,
+        global_failed: bool = False,
+    ) -> str:
         """Render the text version (also the fallback when the card cannot render)."""
         head = self._header(board, page)
         if board["empty_reason"]:
@@ -480,43 +508,52 @@ class HardRank:
         rows = self._page_rows(board, page)
         lines = [head]
         for row in rows:
-            lines.append(
-                f"{row['rank']}. {row['name']}　N{row['level']}　{row['time']}　{row['mode']}"
-            )
+            line = f"{row['rank']}. {row['name']}　N{row['level']}　{row['time']}　{row['mode']}"
+            if ranks is not None:
+                line += f"　全服 {ranks.get(row.get('_uid', '')) or '—'}"
+            lines.append(line)
         lines.append(self._coverage(board))
         if board.get("truncated"):
             lines.append(f"只显示前 {TOP_LIMIT} 名。")
+        if global_failed:
+            lines.append("全服排名暂时取不到。")
         lines.append(DEFAULT_TIP)
         return "\n".join(lines)
 
-    def card(self, board: dict, *, page: int = 1) -> dict:
-        """Build the view model for ``astrbot/hard-rank``; no raw payload inside."""
+    def card(self, board: dict, *, page: int = 1, ranks: dict | None = None) -> dict:
+        """Build the view model for ``astrbot/hard-rank``; no raw UID inside.
+
+        ``ranks`` maps a raw UID to Ark's ``"32 / 105078"``. Missing keys and a
+        failed lookup both render as a dash, so the column stays in place.
+        """
         season = board["season"] or {}
-        meta = [f"第 {page} / {board['pages'] or 1} 页"]
+        # 说明框只放口径，不把操作提示塞进标题区；提示留在卡片底部。
+        meta = []
+        if (board["pages"] or 1) > 1:
+            meta.append(f"第 {page} / {board['pages']} 页")
         if board["level"]:
             meta.append(f"只看 N{board['level']}")
         else:
             meta.append("全档混排 · 难度优先")
-            meta.append("只看某档：#幽境排名 N6")
         view = {
             "title": "本群幽境危战榜",
             "season": self._season_title(board),
             "dates": (
-                f"{day(season['start'])} {datetime.fromtimestamp(season['start'], LOCAL).strftime('%H:%M')}"
-                f" ~ {day(season['end'])} {datetime.fromtimestamp(season['end'], LOCAL).strftime('%H:%M')}"
+                f"{stamp(season['start'])} - {stamp(season['end'])}"
                 if season
                 else ""
             ),
-            "meta": [item for item in meta if item],
+            "meta": meta,
             "modeLabel": CARD_MODE_LABELS.get(board["mode"], "最佳成绩"),
-            "rows": self._page_rows(board, page),
+            "source": "本群米游社战绩 · 全服名次 Ark",
+            "rows": self._card_rows(board, page, ranks),
             "empty": None,
             "coverage": self._coverage(board),
-            "tip": DEFAULT_TIP,
+            "tip": DEFAULT_TIP if board["level"] else f"{DEFAULT_TIP} 只看某一档：#幽境排名 N6。",
         }
         if board["empty_reason"]:
             view["rows"] = []
-            view["meta"] = []  # 空榜不显示口径胶囊，只留标题与入榜三步
+            view["meta"] = []  # 空榜不显示页码和档位，说明框只留赛季与入榜步骤
             view["empty"] = {
                 "ring": "0",
                 "title": "本群还没有人上榜" if board["empty_reason"] == "no_rows" else "这档还没有记录",
@@ -632,11 +669,13 @@ class HardRank:
                     "rank": rank,
                     "name": member.get("name") or mask_uid(row["uid"]),
                     "uid": mask_uid(row["uid"]),
+                    "_uid": row["uid"],  # 只用于对照全服名次，卡片发出前会丢掉。
                     "avatar_url": qq_avatar_url(member.get("qq", "")),  # 同名群友也按各自 QQ 号取头像。
                     "mode": MODE_LABELS.get(row["mode"], ""),
                     "mode_class": "multi" if row["mode"] == "mp" else "solo",
                     "level": row["level"],
                     "level_top": row["level"] >= 6,
+                    "medal": medal_name(row["level"], row["seconds"]),
                     "seconds": row["seconds"],
                     "time": clock_time(row["seconds"]),
                 }
@@ -691,3 +730,16 @@ class HardRank:
     def _page_rows(self, board: dict, page: int) -> list[dict]:
         start = (max(1, page) - 1) * PAGE_SIZE
         return board["entries"][start : start + PAGE_SIZE]
+
+    def page_uids(self, board: dict, page: int) -> list[str]:
+        """Raw UIDs on this page, for a global-rank lookup. Not for display."""
+        return [str(row.get("_uid") or "") for row in self._page_rows(board, page) if row.get("_uid")]
+
+    def _card_rows(self, board: dict, page: int, ranks: dict | None) -> list[dict]:
+        """Copy display rows and attach the Ark label. The raw UID stays out."""
+        shown = []
+        for row in self._page_rows(board, page):
+            item = {key: value for key, value in row.items() if key != "_uid"}
+            item["global_rank"] = (ranks or {}).get(row.get("_uid", "")) or "—"
+            shown.append(item)
+        return shown

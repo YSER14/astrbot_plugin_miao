@@ -20,6 +20,7 @@ from .accounts import Accounts
 from .cards import GAME_NAMES as NAMES
 from .cards import daily_note_view, duration, mask_uid, send_card, transformer_left
 from .engine import EngineError
+from .global_rank import stygian_ranks
 from .hard_rank import summary as hard_rank_summary
 from .hoyolab import Hoyolab
 from .ledger import (
@@ -734,7 +735,7 @@ class Commands:
         self.hard_rank_gate = None
 
     async def _hard_rank_reply(self, event, reply, plan, roster) -> None:
-        """Render the group board: names from the platform, scores from local rows."""
+        """Render the group board, then fill this page's Ark global ranks."""
         if event.private or not event.group_id:
             await reply("幽境排名只能在群里看。")
             return
@@ -770,9 +771,20 @@ class Commands:
         if board["empty_reason"] is None and plan["page"] > board["pages"]:
             await reply(f"只有 {board['pages']} 页。")
             return
-        text = self.hard_rank.text(board, page=plan["page"])
+        # 全服名次只查这一页的 UID。接口失败时榜照出，名次格用横线，文字里补一句。
+        looked = await stygian_ranks(self.hard_rank.page_uids(board, plan["page"]))
+        failed = looked is None
+        ranks = {} if failed else looked
+        text = self.hard_rank.text(
+            board, page=plan["page"], ranks=None if failed else ranks, global_failed=failed
+        )
         await send_card(
-            self.engine, event, "hard-rank", self.hard_rank.card(board, page=plan["page"]), reply, text
+            self.engine,
+            event,
+            "hard-rank",
+            self.hard_rank.card(board, page=plan["page"], ranks=None if failed else ranks),
+            reply,
+            text,
         )
 
     async def _weapon_reply(self, event, text: str, reply) -> bool:

@@ -1,3 +1,11 @@
+# 幽境难度徽记（worker/templates/medals）
+
+`medal_1.png` 到 `medal_6.png`，以及 `medal_6_plus.png`，是《原神》幽境危战的难度徽记。
+群幽境榜每一行用它们标难度。文件取自 [ark-plugin](https://github.com/NotIvny/ark-plugin)
+`resources/character/img/`（MIT，Copyright (c) 2025 NotIvny）。图像版权归米哈游所有，
+本仓库不为其重新授权。`miao/prepare.py` 重建运行目录时，把它们复制到
+`plugins/miao-plugin/resources/astrbot/medals/`。
+
 # 角色立绘补充图（character-art）
 
 `character-art/<角色名>/` 是本插件为喵喵本体没有图的角色补的卡片立绘，落点与

@@ -190,6 +190,95 @@ async def post(route, payload):
             raise ArkError("Invalid Ark response") from error
 
 
+# 同一 UID 的幽境全服名次短时间内不会变，重复看榜不再打接口。
+_STYGIAN_TTL = 600
+_stygian_cache: OrderedDict[str, tuple[float, str]] = OrderedDict()
+
+
+def stygian_rank_label(item) -> str:
+    """Turn one Ark stygian row into ``32 / 105078``, or ``""`` when it has no rank."""
+    if not isinstance(item, dict) or item.get("retcode") != 100:
+        return ""
+    rank = item.get("rank")
+    total = item.get("sum")
+    if type(rank) is not int or not 0 < rank <= 10_000_000:
+        return ""
+    if type(total) is int and 0 < total <= 10_000_000:
+        return f"{rank} / {total}"
+    return str(rank)
+
+
+def _remember_stygian(uid: str, label: str) -> None:
+    _stygian_cache[uid] = (time.monotonic() + _STYGIAN_TTL, label)
+    _stygian_cache.move_to_end(uid)
+    if len(_stygian_cache) > 512:
+        _stygian_cache.popitem(last=False)
+
+
+async def _fetch_stygian(uids: list[str]) -> dict[str, str] | None:
+    """Ask Ark once per 30 UIDs. ``None`` means the reply could not be trusted."""
+    found: dict[str, str] = {}
+    for offset in range(0, len(uids), 30):
+        batch = uids[offset : offset + 30]
+        try:
+            response = await post("stygian", {"uid": batch})
+        except (ArkError, httpx.HTTPError):
+            return None
+        if not isinstance(response, dict):
+            return None
+        code = response.get("retcode")
+        if code == 102:
+            for uid in batch:
+                found[uid] = ""
+            continue
+        rows = response.get("data")
+        if code != 100 or not isinstance(rows, list) or len(rows) < len(batch):
+            return None
+        for uid, item in zip(batch, rows):
+            found[uid] = stygian_rank_label(item)
+    return found
+
+
+async def stygian_ranks(uids: list[str]) -> dict[str, str] | None:
+    """Look up Ark's public 幽境名次 for these UIDs.
+
+    Returns:
+        ``uid -> "32 / 105078"``. UIDs Ark has not ranked are omitted.
+        ``None`` when the service cannot be read, so the card can say so
+        instead of pretending every player is unranked.
+    """
+    ordered: list[str] = []
+    seen: set[str] = set()
+    for uid in uids:
+        text = str(uid or "").strip()
+        if text.isdigit() and 8 <= len(text) <= 10 and text not in seen:
+            seen.add(text)
+            ordered.append(text)
+    if not ordered:
+        return {}
+    now = time.monotonic()
+    found: dict[str, str] = {}
+    pending: list[str] = []
+    for uid in ordered:
+        cached = _stygian_cache.get(uid)
+        if cached and cached[0] > now:
+            _stygian_cache.move_to_end(uid)
+            if cached[1]:
+                found[uid] = cached[1]
+            continue
+        pending.append(uid)
+    if not pending:
+        return found
+    fetched = await _fetch_stygian(pending)
+    if fetched is None:
+        return found or None
+    for uid, label in fetched.items():
+        _remember_stygian(uid, label)
+        if label:
+            found[uid] = label
+    return found
+
+
 def parse_query(action: str, query: str) -> tuple[str, str, int]:
     """读取「角色 [伤害/评分] [条数]」。名字和条数在调用网络前校验。"""
     parts = query.split()
